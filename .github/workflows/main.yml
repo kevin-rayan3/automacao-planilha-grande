@@ -1,0 +1,79 @@
+name: Rodar Scraper Planilha Grande
+
+on:
+  workflow_dispatch:  # Permite iniciar manualmente pela aba Actions
+  schedule:
+    # Roda às 05:00 no horário de Brasília (08:00 UTC) todos os dias
+    - cron: '0 8 * * *'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Uma execução normal leva ~50 min. Sem limite, uma trava gasta 6 h da cota (19/08/2026).
+    timeout-minutes: 120
+
+    steps:
+      - name: Pegar o código do repositório
+        uses: actions/checkout@v5
+
+      - name: Configurar Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # O Google Chrome e o chromedriver já vêm na imagem ubuntu-latest, na mesma versão.
+      # Instalar pelo apt deixava o Chrome numa versão acima do chromedriver e, em
+      # 19/08/2026, o apt-get update travou por 6 h.
+
+      - name: Criar arquivo de credenciais Google (Nativo)
+        env:
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: echo "$GCP_SA_KEY" > credentials.json
+
+      # O PBdoc passou a aceitar só conexões do Brasil, e este robô roda nos EUA (out/2026).
+      # O Chrome sai por um túnel SSH até um servidor em São Paulo, usuário "tunel".
+      # Secrets: PROXY_HOST (IP do servidor) e PROXY_SSH_KEY (chave privada).
+      - name: Abrir túnel pelo servidor no Brasil
+        env:
+          PROXY_HOST: ${{ secrets.PROXY_HOST }}
+          PROXY_SSH_KEY: ${{ secrets.PROXY_SSH_KEY }}
+        run: |
+          if [ -z "$PROXY_HOST" ] || [ -z "$PROXY_SSH_KEY" ]; then
+            echo "::error::Faltam os Secrets PROXY_HOST e/ou PROXY_SSH_KEY."
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$PROXY_SSH_KEY" | tr -d '\r' > ~/.ssh/proxy_key
+          chmod 600 ~/.ssh/proxy_key
+          if ! ssh -i ~/.ssh/proxy_key -f -N -D 127.0.0.1:1080 \
+                -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes \
+                -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 \
+                "tunel@$PROXY_HOST" > ~/.ssh/tunel.log 2>&1; then
+            cat ~/.ssh/tunel.log
+            echo "::error::Não foi possível conectar ao servidor $PROXY_HOST por SSH."
+            exit 1
+          fi
+          codigo=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 --retry 3 --retry-delay 20 \
+            --retry-all-errors --socks5-hostname 127.0.0.1:1080 \
+            https://pbdoc.pb.gov.br/siga/public/app/login || true)
+          echo "PBdoc pelo túnel: HTTP $codigo"
+          if [ "$codigo" != "200" ]; then
+            echo "::error::O túnel abriu, mas o PBdoc não respondeu por ele (HTTP $codigo)."
+            exit 1
+          fi
+
+      - name: Executar o Script de Scraping
+        env:
+          PBDOC_USER: ${{ secrets.PBDOC_USER }}
+          PBDOC_PASS: ${{ secrets.PBDOC_PASS }}
+          PBDOC_PROXY: socks5://127.0.0.1:1080  # túnel aberto no passo anterior
+          PBDOC_SHEET_URL: ${{ secrets.PBDOC_SHEET_URL }}  # endereço da planilha (fora do código: repositório público)
+          # Banco do SIGCS (Fase 4): usuário próprio deste robô. Sem o Secret, grava só a planilha.
+          SIGCS_DB_URL: ${{ secrets.SIGCS_DB_URL }}
+          PYTHONUNBUFFERED: "1"  # log na ordem e na hora em que acontece
+        run: python scraper_pbdoc.py

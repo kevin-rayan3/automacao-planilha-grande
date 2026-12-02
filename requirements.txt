@@ -1,0 +1,7 @@
+selenium
+gspread
+pandas
+openpyxl
+oauth2client
+pytz
+psycopg[binary]==3.2.9
