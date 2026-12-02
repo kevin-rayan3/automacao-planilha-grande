@@ -222,7 +222,7 @@ def buscar_setores_planilha_grande():
     from sigcs_banco import Banco
 
     print("--- Robô de Busca PBdoc (Planilha Grande) ---")
-    banco = Banco()
+    banco = Banco(publico=True)   # repositório público: erro do banco no log só com o tipo
     banco.iniciar()
 
     username = os.environ.get('PBDOC_USER')

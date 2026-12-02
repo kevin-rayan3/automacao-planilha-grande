@@ -9,7 +9,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Uma execução normal leva ~50 min. Sem limite, uma trava gasta 6 h da cota (19/08/2026).
+    # NFs ~50 min + processos de compra ~8 min. Sem limite, uma trava gasta 6 h da cota (19/08/2026).
     timeout-minutes: 120
 
     steps:
@@ -77,3 +77,15 @@ jobs:
           SIGCS_DB_URL: ${{ secrets.SIGCS_DB_URL }}
           PYTHONUNBUFFERED: "1"  # log na ordem e na hora em que acontece
         run: python scraper_pbdoc.py
+
+      # Situação no PBdoc dos processos de compra em tramitação (SIGCS, docs/17 da pasta central).
+      # Passo próprio, com usuário de banco próprio: roda mesmo se as NFs falharem, e vice-versa.
+      - name: Situação dos processos de compra
+        if: ${{ !cancelled() }}
+        env:
+          PBDOC_USER: ${{ secrets.PBDOC_USER }}
+          PBDOC_PASS: ${{ secrets.PBDOC_PASS }}
+          PBDOC_PROXY: socks5://127.0.0.1:1080  # túnel aberto no passo anterior
+          SIGCS_DB_URL: ${{ secrets.SIGCS_DB_URL_LICITACOES }}  # usuário robo_licitacoes
+          PYTHONUNBUFFERED: "1"
+        run: python licitacoes_pbdoc.py
